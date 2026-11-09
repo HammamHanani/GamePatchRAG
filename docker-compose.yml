@@ -1,0 +1,36 @@
+services:
+  ollama:
+    image: ollama/ollama
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "11434:11434"
+
+  app:
+    build: .
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+    ports:
+      - 8000:8000
+    volumes:
+      - .:/app
+      - hf_cache:/root/.cache/huggingface
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+    depends_on:
+      - ollama
+  
+  streamlit:
+    build: . 
+    command: streamlit run ui.py --server.address 0.0.0.0 --server.port 8501
+    ports: 
+       - 8501:8501 
+    volumes:
+      - .:/app
+    environment:
+      - API_URL= http://app:8000
+    depends_on:
+      - app
+volumes:
+  ollama_data:
+  hf_cache:
+    external: true

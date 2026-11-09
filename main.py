@@ -1,0 +1,108 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from qdrant_client import QdrantClient
+from qdrant_client.models import Distance, VectorParams
+from sentence_transformers import SentenceTransformer
+from fastapi import FastAPI, HTTPException, Request, status
+
+
+from rag import ingest_patch
+from schemas import IngestRequest, IngestResponse
+import logging
+import os
+
+import ollama
+
+from rag import generate_answer, ingest_patch, latest_patch, retrieve
+from schemas import AskRequest, IngestRequest, IngestResponse, QueryResponse, Source
+
+logger = logging.getLogger(__name__)
+
+COLLECTION = "armoury"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # --- startup: runs once ---
+    app.state.model = SentenceTransformer("all-MiniLM-L6-v2")
+    app.state.client = QdrantClient(path="./qdrant_storage")
+    app.state.llm = ollama.Client(host=os.environ.get("OLLAMA_HOST", "http://localhost:11434"))
+    if not app.state.client.collection_exists(COLLECTION):
+        app.state.client.create_collection(
+            COLLECTION,
+            vectors_config=VectorParams(size=384, distance=Distance.COSINE),
+        )
+    yield
+    # --- shutdown: runs once ---
+    app.state.client.close()
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/health")
+def health(request: Request):
+    count = request.app.state.client.count(COLLECTION, exact=True).count
+    return {"status": "ok", "points": count}
+
+@app.post("/patches/ingest", response_model=IngestResponse, status_code=status.HTTP_201_CREATED)
+def ingest(payload: IngestRequest, request: Request):
+    state = request.app.state
+    count = ingest_patch(state.client, state.model, COLLECTION, payload)
+    if count == 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Content has no ingestible lines (use '- ' bullet lines).",
+        )
+    return IngestResponse(
+        game=payload.game,
+        patch_version=payload.patch_version,
+        category=payload.category,
+        chunks_ingested=count,
+    )
+@app.get("/whoami")
+def mew(request : Request):
+    return {
+         "method": request.method,
+        "path": request.url.path,
+        "user_agent": request.headers.get("user-agent"),
+    } 
+
+##           LAST STEP NEW ENDPOINT
+
+@app.post("/meta/ask", response_model=QueryResponse)
+def ask(payload: AskRequest, request: Request):
+    state = request.app.state
+
+    patch_version = payload.patch_version or latest_patch(state.client, COLLECTION, payload.game)
+    if patch_version is None:
+        raise HTTPException(status_code=404, detail=f"No patches ingested for game '{payload.game}'.")
+
+    hits = retrieve(state.client, state.model, COLLECTION, payload, patch_version)
+    if not hits:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No notes found for {payload.game} patch {patch_version}.",
+        )
+
+    try:
+        answer = generate_answer(state.llm, payload.question, hits)
+    except Exception:
+        logger.exception("LLM call failed")
+        raise HTTPException(status_code=503, detail="The language model is unavailable. Is Ollama running?")
+
+    return QueryResponse(
+        answer=answer,
+        game=payload.game,
+        patch_version=patch_version,
+        sources=[
+            Source(
+                text=h.payload["text"],
+                category=h.payload["category"],
+                patch_version=h.payload["patch_version"],
+                score=h.score,
+            )
+            for h in hits
+        ],
+    )
