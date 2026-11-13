@@ -16,6 +16,7 @@ services:
       - hf_cache:/root/.cache/huggingface
     environment:
       - OLLAMA_HOST=http://ollama:11434
+      - INGEST_API_KEY=${INGEST_API_KEY}
     depends_on:
       - ollama
   

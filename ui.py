@@ -69,6 +69,7 @@ with ingest_tab:
     date_i = st.date_input("Release date")
     cat_i = st.text_input("Category", "weapons")
     content_i = st.text_area("Patch notes", height=200)
+    key_i = st.text_input("API key", type="password")
 
     if st.button("Ingest") and content_i:
         body = {
@@ -78,7 +79,12 @@ with ingest_tab:
             "category": cat_i,
             "content": content_i,
         }
-        r = requests.post(f"{API}/patches/ingest", json=body, timeout=120)
+        r = requests.post(
+            f"{API}/patches/ingest",
+            json=body,
+            headers={"X-API-Key": key_i},
+            timeout=120,
+        )
         if r.status_code == 201:
             st.success(f'Ingested {r.json()["chunks_ingested"]} chunks')
         else:

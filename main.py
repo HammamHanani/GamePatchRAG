@@ -11,6 +11,9 @@ from rag import ingest_patch
 from schemas import IngestRequest, IngestResponse
 import logging
 import os
+import secrets
+from fastapi import Depends, Security
+from fastapi.security import APIKeyHeader
 
 import ollama
 
@@ -20,7 +23,15 @@ from schemas import AskRequest, IngestRequest, IngestResponse, QueryResponse, So
 logger = logging.getLogger(__name__)
 
 COLLECTION = "armoury"
+api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
+
+def require_api_key(key: str | None = Security(api_key_header)):
+    expected = os.environ.get("INGEST_API_KEY")
+    if not expected:
+        raise HTTPException(status_code=503, detail="Ingest is disabled: no API key configured on the server.")
+    if key is None or not secrets.compare_digest(key.encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="Invalid or missing API key.")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -46,7 +57,7 @@ def health(request: Request):
     count = request.app.state.client.count(COLLECTION, exact=True).count
     return {"status": "ok", "points": count}
 
-@app.post("/patches/ingest", response_model=IngestResponse, status_code=status.HTTP_201_CREATED)
+@app.post("/patches/ingest", response_model=IngestResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_api_key)])
 def ingest(payload: IngestRequest, request: Request):
     state = request.app.state
     count = ingest_patch(state.client, state.model, COLLECTION, payload)

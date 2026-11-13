@@ -140,11 +140,14 @@ def to_payloads(item: dict) -> tuple[list[dict], set[str]]:
 
 # ---- ingest ------------------------------------------------------------------------
 def ingest(payload: dict) -> str:
-    r = requests.post(f"{API_URL}/patches/ingest", json=payload, timeout=120)
+    headers = {"X-API-Key": os.environ.get("INGEST_API_KEY", "")}
+    r = requests.post(f"{API_URL}/patches/ingest", json=payload, headers=headers, timeout=120)
     if r.status_code == 201:
         return f"ok ({r.json()['chunks_ingested']} chunks)"
     if r.status_code == 422:
         return f"rejected 422: {r.text[:150]}"
+    if r.status_code in (401, 503):
+        raise SystemExit(f"API refused ingest ({r.status_code}): {r.json().get('detail')}")
     r.raise_for_status()
     return "?"
 
