@@ -14,13 +14,30 @@ ask_tab, ingest_tab = st.tabs(["Ask", "Ingest"])
 
 with ask_tab:
     game = st.text_input("Game", "cs2", key="ask_game")
-    version = st.text_input("Patch version (empty = latest)", key="ask_version")
+
+    scope = st.radio(
+        "Search in",
+        ["Latest patch", "Last N patches", "All patches", "One specific patch"],
+        horizontal=True,
+    )
+    body_scope = {}
+    if scope == "Latest patch":
+        body_scope = {"last_n_patches": 1}
+    elif scope == "Last N patches":
+        n = st.number_input("N", min_value=2, max_value=100, value=5, step=1)
+        body_scope = {"last_n_patches": int(n)}
+    elif scope == "All patches":
+        body_scope = {"last_n_patches": None}  # null = every patch
+    else:
+        version = st.text_input("Patch version (e.g. 2026.09.24)", key="ask_version")
+        if version:
+            body_scope = {"patch_version": version}
+
+    top_k = st.slider("Notes to retrieve", 1, 10, 5)
     question = st.text_area("Your question")
 
     if st.button("Ask") and question:
-        body = {"game": game, "question": question}
-        if version:
-            body["patch_version"] = version
+        body = {"game": game, "question": question, "top_k": top_k, **body_scope}
 
         with st.spinner("Searching the notes and generating..."):
             try:
@@ -31,6 +48,11 @@ with ask_tab:
 
         if r.status_code == 200:
             data = r.json()
+            searched = data["searched_patches"]
+            if len(searched) == 1:
+                st.caption(f"Searched patch {searched[0]}")
+            else:
+                st.caption(f"Searched {len(searched)} patches, from {searched[-1]} to {searched[0]}")
             st.subheader("Answer")
             st.write(data["answer"])
             st.subheader("Sources")

@@ -7,14 +7,14 @@ from sentence_transformers import SentenceTransformer
 from fastapi import FastAPI, HTTPException, Request, status
 
 
-from rag import ingest_patch
+from rag import ingest_patch 
 from schemas import IngestRequest, IngestResponse
 import logging
 import os
 
 import ollama
 
-from rag import generate_answer, ingest_patch, latest_patch, retrieve
+from rag import generate_answer, ingest_patch, latest_patch, retrieve, select_patches
 from schemas import AskRequest, IngestRequest, IngestResponse, QueryResponse, Source
 
 logger = logging.getLogger(__name__)
@@ -75,15 +75,20 @@ def mew(request : Request):
 def ask(payload: AskRequest, request: Request):
     state = request.app.state
 
-    patch_version = payload.patch_version or latest_patch(state.client, COLLECTION, payload.game)
-    if patch_version is None:
-        raise HTTPException(status_code=404, detail=f"No patches ingested for game '{payload.game}'.")
+    patches = select_patches(
+        state.client, COLLECTION, payload.game, payload.patch_version, payload.last_n_patches
+    )
+    if not patches:
+        detail = f"No patches ingested for game '{payload.game}'."
+        if payload.patch_version:
+            detail = f"Patch {payload.patch_version} not found for game '{payload.game}'."
+        raise HTTPException(status_code=404, detail=detail)
 
-    hits = retrieve(state.client, state.model, COLLECTION, payload, patch_version)
+    hits = retrieve(state.client, state.model, COLLECTION, payload, patches)
     if not hits:
         raise HTTPException(
             status_code=404,
-            detail=f"No notes found for {payload.game} patch {patch_version}.",
+            detail=f"No notes found for {payload.game} in the searched patches.",
         )
 
     try:
@@ -95,7 +100,7 @@ def ask(payload: AskRequest, request: Request):
     return QueryResponse(
         answer=answer,
         game=payload.game,
-        patch_version=patch_version,
+        searched_patches=patches,
         sources=[
             Source(
                 text=h.payload["text"],

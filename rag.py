@@ -1,6 +1,6 @@
 import uuid
 
-from qdrant_client.models import FieldCondition, Filter, MatchValue, PointStruct
+from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue, PointStruct
 
 
 def chunk_patch_notes(text):
@@ -43,7 +43,7 @@ def ingest_patch(client, model, collection, req):
     client.upsert(collection, points=points)
     return len(points)
 
-#                                   LAST STEP ADDED CODE: 
+#                                   LAST STEP ADDED CODE:
 
 
 def latest_patch(client, collection, game):
@@ -59,10 +59,41 @@ def latest_patch(client, collection, game):
     return newest.payload["patch_version"]
 
 
-def retrieve(client, model, collection, req, patch_version):
+#                                   NEW: SEARCH SCOPE (latest / last N / all)
+
+
+def list_patches(client, collection, game):
+    """Distinct patch versions of a game, newest first (sorted by release_date)."""
+    points, _ = client.scroll(
+        collection,
+        scroll_filter=Filter(must=[FieldCondition(key="game", match=MatchValue(value=game))]),
+        limit=10_000,
+        with_payload=["patch_version", "release_date"],
+    )
+    dates = {p.payload["patch_version"]: p.payload["release_date"] for p in points}
+    return sorted(dates, key=lambda v: dates[v], reverse=True)
+
+
+def select_patches(client, collection, game, patch_version, last_n):
+    """Which patches to search.
+
+    - an exact patch_version wins
+    - last_n = N  -> the N newest patches (1 = latest only)
+    - last_n = None -> every patch
+    Returns [] if the game has no data (or the exact patch does not exist).
+    """
+    patches = list_patches(client, collection, game)
+    if patch_version:
+        return [patch_version] if patch_version in patches else []
+    if last_n is None:
+        return patches
+    return patches[:last_n]
+
+
+def retrieve(client, model, collection, req, patch_versions):
     conditions = [
         FieldCondition(key="game", match=MatchValue(value=req.game)),
-        FieldCondition(key="patch_version", match=MatchValue(value=patch_version)),
+        FieldCondition(key="patch_version", match=MatchAny(any=patch_versions)),
     ]
     if req.category:
         conditions.append(FieldCondition(key="category", match=MatchValue(value=req.category.value)))
@@ -75,13 +106,17 @@ def retrieve(client, model, collection, req, patch_version):
 
 def generate_answer(llm, question, hits):
     context = "\n".join(
-        f"- [patch {h.payload['patch_version']}] {h.payload['text']}" for h in hits
+        f"- [patch {h.payload['patch_version']}, released {h.payload['release_date']}] {h.payload['text']}"
+        for h in hits
     )
     system_prompt = (
         "You answer questions about video game patch notes. "
         "Use ONLY the notes provided. "
         "If the answer is not in the notes, say you don't know. "
-        "Do not use your own knowledge."
+        "Do not use your own knowledge. "
+        "Each note shows the patch it comes from. "
+        "Mention the patch for each change you cite. "
+        "If notes from different patches conflict, the most recently released patch is the current state."
     )
     response = llm.chat(
         model="llama3.2",

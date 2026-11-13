@@ -40,7 +40,10 @@ class IngestResponse(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=500)
     game: str = Field(min_length=2, max_length=32)
-    patch_version: str | None = None
+    patch_version: str | None = None  # exact patch; wins over last_n_patches
+    # How many of the newest patches to search. Omitted = 1 (latest only),
+    # N = the N newest, null = all patches.
+    last_n_patches: int | None = Field(default=1, ge=1, le=100)
     category: Category | None = None
     top_k: int = Field(default=3, ge=1, le=10)
 
@@ -67,5 +70,5 @@ class Source(BaseModel):
 class QueryResponse(BaseModel):
     answer: str
     game: str
-    patch_version: str
+    searched_patches: list[str]  # newest first; shows exactly what was searched
     sources: list[Source]
