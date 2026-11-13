@@ -1,27 +1,75 @@
 # Patchdock: Patch Notes & Meta RAG Engine
 
-Ask questions about a competitive game's patches and get answers grounded in the real patch notes, with the patch version always respected.
+Ask questions about a competitive game's patches and get answers grounded in the **real patch notes**, with the patch version always respected. Patch notes are pulled automatically from Steam's public news API.
 
-![demo](docs/demo.png)   <!-- screenshot of the Streamlit UI -->
+![demo](docs/image.png)
 
 ## Why it's version-aware
-Embeddings capture topic, not recency. So "latest patch" comes from metadata (`release_date`) and Qdrant filters by game, patch and category, instead of hoping the model guesses.
+
+Embeddings capture *topic*, not *recency*, so "what's the AK-47 like now?" can match an old patch just as well as the newest one. Patchdock handles this with metadata instead of hoping the model guesses:
+
+- every chunk is stored with `game`, `patch_version`, `release_date` and `category`
+- "latest patch" is decided by `release_date`, not by comparing version strings
+- Qdrant filters the search to the patches you choose **before** ranking
+- the model sees each note's patch and release date and is told that, if notes conflict, the newest patch is the current state
+
+### Search scope
+
+| Scope | Use it for |
+| --- | --- |
+| **Latest patch** (default) | "What changed recently?" |
+| **Last N patches** | Recent history, e.g. the last 5 patches |
+| **All patches** | Topic questions ("What changed in Rush mode?") where you don't know which patch |
+| **One specific patch** | Exact lookups, e.g. `2026.09.24` |
+
+If the answer isn't in the searched notes, the model says "I don't know" instead of making something up.
 
 ## Stack
-FastAPI, Pydantic V2, Qdrant (disk-persisted), sentence-transformers (all-MiniLM-L6-v2), Ollama (llama3.2), Streamlit, Docker Compose.
+
+FastAPI, Pydantic V2, Qdrant (disk-persisted), sentence-transformers (`all-MiniLM-L6-v2`, 384 dims, cosine), Ollama (`llama3.2`), Streamlit, Docker Compose.
 
 ## Run it
-    docker compose up -d
-    docker exec -it patchdock-ollama-1 ollama pull llama3.2
-- API docs: http://localhost:8000/docs
+
+```bash
+docker compose up -d
+docker compose exec ollama ollama pull llama3.2     # first time only
+docker compose run --rm app python pipeline.py --count 30
+```
+
 - UI: http://localhost:8501
+- API docs: http://localhost:8000/docs
+
+## Data pipeline
+
+`pipeline.py` runs on demand: **fetch** (Steam news API, Valve's announcements for CS2) → **filter** (keep only "Counter-Strike 2 Update" posts) → **clean** (strip Steam BBCode, split into sections) → **ingest** (through the API's own `POST /patches/ingest`, so validation and ids are reused).
+
+- `--dry-run` prints what would be ingested without sending anything
+- re-running is safe: ids are deterministic, so the same patch and category are overwritten, not duplicated
+- patch versions are the release date (CS2 notes have no version number), e.g. `2026.11.11`
+- section headings are kept inside each chunk (`Rush: ...`), which is what lets a question about a mode find its lines
 
 ## Endpoints
-- `POST /patches/ingest`: chunk, embed and store a patch's notes
-- `POST /meta/ask`: answer a question from the retrieved notes (defaults to the latest patch)
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /patches/ingest` | Chunk, embed and store one category of a patch |
+| `POST /meta/ask` | Answer a question from the retrieved notes. Body: `question`, `game`, optional `last_n_patches` (default 1, `null` = all), `patch_version`, `category`, `top_k` |
+| `GET /health` | Status check |
 
 ## Design decisions
-- [your notes: deterministic ids, exact-match filters, 404/503 handling]
 
-## Known limitations / next
-- [e.g. ingest endpoint is unauthenticated, planned API key]
+- **Metadata filters, not embeddings, for versions.** Exact-match filters on `game`, `patch_version` and `category`.
+- **Deterministic ids** (uuid5 of game, patch, category and index): re-ingesting never duplicates, and different patches never overwrite each other.
+- **Heading-prefixed chunks.** One line per chunk, prefixed with its section heading, so a line like "Added a better description of the rules" still knows it belongs to Rush.
+- **Clear failure modes.** `404` when there is nothing to search, `422` for invalid input, `503` when the LLM is down.
+
+## Known limitations
+
+- The ingest endpoint is **unauthenticated**. Fine locally, but it must be protected (API key) before any public deployment.
+- The Valve feed's format is not guaranteed; the cleaner was written against the feed as of November 2026.
+- Categories are coarse: Valve files most weapon changes under "Gameplay", so they land in `mechanics`.
+- A small local model (llama3.2) can mix up lines when many are retrieved; the number of retrieved notes is adjustable in the UI.
+
+## Data source
+
+Patch notes come from Valve's public Steam news feed for Counter-Strike 2. They belong to Valve; this project is for learning and is not affiliated with Valve.
