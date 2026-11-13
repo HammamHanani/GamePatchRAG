@@ -31,6 +31,8 @@ FastAPI, Pydantic V2, Qdrant (disk-persisted), sentence-transformers (`all-MiniL
 ## Run it
 
 ```bash
+cp .env.example .env          # PowerShell: Copy-Item .env.example .env
+# edit .env: set INGEST_API_KEY to a long random value
 docker compose up -d
 docker compose exec ollama ollama pull llama3.2     # first time only
 docker compose run --rm app python pipeline.py --count 30
@@ -52,8 +54,8 @@ docker compose run --rm app python pipeline.py --count 30
 
 | Endpoint | What it does |
 | --- | --- |
-| `POST /patches/ingest` | Chunk, embed and store one category of a patch |
-| `POST /meta/ask` | Answer a question from the retrieved notes. Body: `question`, `game`, optional `last_n_patches` (default 1, `null` = all), `patch_version`, `category`, `top_k` |
+| `POST /patches/ingest` | Chunk, embed and store one category of a patch. **Requires the `X-API-Key` header** |
+| `POST /meta/ask` | Public. Answer a question from the retrieved notes. Body: `question`, `game`, optional `last_n_patches` (default 1, `null` = all), `patch_version`, `category`, `top_k` |
 | `GET /health` | Status check |
 
 ## Design decisions
@@ -61,11 +63,12 @@ docker compose run --rm app python pipeline.py --count 30
 - **Metadata filters, not embeddings, for versions.** Exact-match filters on `game`, `patch_version` and `category`.
 - **Deterministic ids** (uuid5 of game, patch, category and index): re-ingesting never duplicates, and different patches never overwrite each other.
 - **Heading-prefixed chunks.** One line per chunk, prefixed with its section heading, so a line like "Added a better description of the rules" still knows it belongs to Rush.
+- **Write endpoint is protected.** Ingest needs an `X-API-Key` header, compared in constant time (`secrets.compare_digest`). The key comes from an environment variable (`.env`, never committed). If the server has no key configured, ingest returns 503 instead of running open. Asking questions stays public.
 - **Clear failure modes.** `404` when there is nothing to search, `422` for invalid input, `503` when the LLM is down.
 
 ## Known limitations
 
-- The ingest endpoint is **unauthenticated**. Fine locally, but it must be protected (API key) before any public deployment.
+- A single shared API key is enough for a demo; a real deployment would use per-user keys or OAuth, plus rate limiting on `/meta/ask`.
 - The Valve feed's format is not guaranteed; the cleaner was written against the feed as of November 2026.
 - Categories are coarse: Valve files most weapon changes under "Gameplay", so they land in `mechanics`.
 - A small local model (llama3.2) can mix up lines when many are retrieved; the number of retrieved notes is adjustable in the UI.
