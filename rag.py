@@ -117,6 +117,7 @@ def generate_answer(llm, question, hits):
         "Each note shows the patch it comes from. "
         "Mention the patch for each change you cite. "
         "If notes from different patches conflict, the most recently released patch is the current state."
+        "Answer as a short bullet list, one bullet per change, each ending with its patch version. Add no commentary."
     )
     response = llm.chat(
         model="llama3.2",
@@ -124,5 +125,6 @@ def generate_answer(llm, question, hits):
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": f"Patch notes:\n{context}\n\nQuestion: {question}"},
         ],
+        options={"temperature": 0}
     )
     return response.message.content

@@ -24,6 +24,20 @@ Embeddings capture *topic*, not *recency*, so "what's the AK-47 like now?" can m
 
 If the answer isn't in the searched notes, the model says "I don't know" instead of making something up.
 
+## Plain LLM vs RAG
+
+Same model (llama3.2), same questions, with and without the patch notes.
+
+| Question | Plain llama3.2 | Patchdock (RAG) |
+| --- | --- | --- |
+| What changed in the latest update? | Claims CS2 "has not been officially announced" | Lists the 4 changes of patch 2026.11.19 |
+| What changed in Retakes mode (patch 2026.11.05)? | "I don't have information" | Instant defuse, shorter freeze time and restart delay, with patch and date |
+| What can you do with pet chickens? | "I'm not familiar with a game called CS2" | Ping a chicken in freeze time to request a trick (2026.11.05) |
+| What was fixed about silent reloads? | Deflects, asks for context | 3 fixes from 3 patches, plus when it was introduced |
+| Who won the Cologne 2026 Major? | Refuses, then guesses it's a snooker tournament | "I don't know" (searched 24 patches) |
+
+The plain model never answered correctly. The RAG answers from the notes, names the patch each change came from, combines several patches in one answer, and refuses when the notes have nothing.
+
 ## Stack
 
 FastAPI, Pydantic V2, Qdrant (disk-persisted), sentence-transformers (`all-MiniLM-L6-v2`, 384 dims, cosine), Ollama (`llama3.2`), Streamlit, Docker Compose.
